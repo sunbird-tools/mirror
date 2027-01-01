@@ -1,0 +1,63 @@
+name: deploy
+# Builds nothing. It lays out the same files as assets.sunbird.tools from
+# Sunbird's GitHub releases, and the plugin registry under registry/.
+on:
+  workflow_dispatch:
+  # Sent by nix/publish.nu in sunbird-tools/sunbird after each build.
+  repository_dispatch:
+    types: [deploy]
+  # Picks up plugin releases, and builds whose dispatch never came.
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # Every run reads the same releases, so the newest one wins.
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sunbird-tools/sunbird
+          path: sunbird
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/assemble-site.sh
+            scripts/old-loaders.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sunbird-tools/plugins
+          path: plugins
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sunbird-tools/plugins
+          ref: registry
+          path: registry
+          persist-credentials: false
+      - name: Lay out the site
+        # Actions sets GITHUB_REPOSITORY itself, so it is replaced in the command.
+        run: |
+          GITHUB_REPOSITORY=sunbird-tools/sunbird sh sunbird/scripts/assemble-site.sh dist
+          # Only sunbird.tools' own build reads the archives, and not from here.
+          rm -f dist/site.tar.gz dist/prerelease/site.tar.gz
+          node plugins/registry/pages.mjs registry dist/registry
+          du -sh dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
